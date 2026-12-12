@@ -53,6 +53,14 @@ h2{font-size:16px;margin:0}
 /* ===== 概要 ===== */
 .sumgrid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:16px}
 .sumh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.sumtop{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:4px}
+.sumtop .sumh{margin-bottom:0}
+.sumtog{flex:none;padding:5px 12px;font-size:12.5px;font-weight:600;color:var(--brand-deep)}
+.sumfold{display:none;margin:2px 0 0 22px;font-size:12px;color:var(--muted)}
+.sumcard.collapsed .bul li:nth-child(n+2),.sumcard.collapsed .notes{display:none}
+.sumcard.collapsed .bul li{border-bottom:0}
+.sumcard.collapsed .sumgrid{grid-template-columns:1fr}
+.sumcard.collapsed .sumfold{display:block}
 .sumh .tag{font-size:11px;font-weight:700;color:var(--brand-deep);background:var(--brand-tint);border-radius:6px;padding:1px 7px}
 .bul{margin:0;padding:0;list-style:none}
 .bul li{position:relative;padding:7px 0 7px 22px;border-bottom:1px dashed var(--grid);font-size:14px;line-height:1.65}
@@ -225,11 +233,15 @@ body.locked .wrap,body.locked .tip,body.locked #idsBtn{display:none}
     </div>
   </div>
 
-  <div class="card pad sec" data-id="S2-SUM">
-    <div class="sumgrid">
+  <div class="card pad sec sumcard" data-id="S2-SUM" id="sumCard">
+    <div class="sumtop">
+      <div class="sumh"><h2>重點概要</h2><span class="tag">依目前篩選自動產生</span><span class="sub" id="sumScope"></span></div>
+      <button class="btn sumtog" id="sumToggle" type="button" aria-expanded="true" aria-controls="sumBody">▴ 收合</button>
+    </div>
+    <div class="sumgrid" id="sumBody">
       <div>
-        <div class="sumh"><h2>重點概要</h2><span class="tag">依目前篩選自動產生</span><span class="sub" id="sumScope"></span></div>
         <ul class="bul" id="sumList" data-id="S2-AUTO"></ul>
+        <p class="sumfold" id="sumFold">已收合：只顯示總額。按右上「展開」看全部概要與補充說明。</p>
       </div>
       <div class="notes" data-id="S2-NOTE">
         <h3>補充說明（人工整理）</h3>
@@ -1020,6 +1032,17 @@ function renderAll(){
   renderHead(); renderSummary(); renderKpi(); renderFilters(); renderBridge(); renderHeat(); renderTable(); renderTrend(); renderProd();
   refreshIdTags();
 }
+/* 重點概要的收合（記在這台電腦的瀏覽器裡） */
+const SUM_KEY = 'fy26dash.sumCollapsed';
+function setSumCollapsed(c){
+  document.getElementById('sumCard').classList.toggle('collapsed', c);
+  const b = document.getElementById('sumToggle');
+  b.setAttribute('aria-expanded', !c); b.textContent = c ? '▾ 展開' : '▴ 收合';
+  try { localStorage.setItem(SUM_KEY, c ? '1' : '0'); } catch (_){}
+}
+document.getElementById('sumToggle').addEventListener('click', () => setSumCollapsed(!document.getElementById('sumCard').classList.contains('collapsed')));
+let sumInit = false; try { sumInit = localStorage.getItem(SUM_KEY) === '1'; } catch (_){}
+setSumCollapsed(sumInit);
 renderNotes(); renderFoot(); renderAll();
 window.__app = { D, state, renderAll, R };
 
