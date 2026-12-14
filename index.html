@@ -215,6 +215,13 @@ table.iv td.tt span{position:relative}
 table.iv td.sh{color:var(--ink-2)}
 table.iv tr.tot th,table.iv tr.tot td{border-top:2px solid var(--axis);font-weight:700;background:var(--surface-2)}
 table.iv tbody tr:hover th.rh,table.iv tbody tr:hover td{filter:brightness(.97)}
+table.iv tr.grp th,table.iv tr.grp td{background:var(--surface-3);font-weight:700;cursor:pointer;border-top:1.5px solid var(--ring)}
+table.iv tr.grp .caret{display:inline-block;width:14px;color:var(--muted)}
+table.iv tr.grp .cnt{font-size:10.5px;font-weight:600;color:var(--muted);margin-left:6px;background:var(--surface);border-radius:8px;padding:0 6px}
+table.iv tr.kid th.rh{padding-left:24px;font-weight:600}
+.lgchip{appearance:none;font:inherit;font-size:12.5px;cursor:pointer;border:1.5px solid transparent;background:none;border-radius:8px;padding:2px 8px;display:inline-flex;align-items:center;gap:5px;color:var(--ink-2)}
+.lgchip:hover{background:var(--surface-2)}
+.lgchip[aria-pressed="true"]{border-color:var(--brand-deep);background:var(--brand-tint);color:var(--brand-deep);font-weight:700;opacity:1!important}
 .ivlegend{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted);margin:8px 0 0}
 .ivlegend .grad{width:120px;height:9px;border-radius:4px;background:linear-gradient(90deg,var(--surface),#2a7fa0)}
 /* ===== 修改用編號 ===== */
@@ -368,6 +375,7 @@ body.locked .wrap,body.locked .tip,body.locked #idsBtn{display:none}
       <div class="ctl">
         <div class="seg" role="group" aria-label="資訊表的列" id="ivRow">
           <button data-iv="ch" aria-pressed="true">管道</button>
+          <button data-iv="chmd" aria-pressed="false">管道→事業別</button>
           <button data-iv="ch0" aria-pressed="false">細分管道</button>
           <button data-iv="md" aria-pressed="false">事業別</button>
           <button data-iv="p" aria-pressed="false">商品</button>
@@ -1178,8 +1186,92 @@ document.getElementById('tabBar').addEventListener('click', e => {
 document.getElementById('tbMulti').addEventListener('change', e => { state.multi = e.target.checked; renderTabs(); });
 document.getElementById('tbReset').addEventListener('click', () => { DIMS.forEach(d => selAll(d.k)); state.selP = null; state.pq = ''; state.drill = null; renderAll(); });
 
+/* ===== 資訊表：管道→事業別 分組表＋各管道小圖 ===== */
+state.ivCol = new Set();
+const MDC = ['#2a7fa0', '#dd7a3c', '#4a8f3c', '#c0587e', '#7a5fc0', '#c9a227', '#8c6d4f'];
+function grpData(){
+  const v = state.ivv, ms = selMonths(), m = new Map();
+  for (const r of FR){ if (r.v !== v) continue;
+    let c = m.get(r.ch); if (!c){ c = new Map(); m.set(r.ch, c); }
+    let o = c.get(r.md); if (!o){ o = new Array(12).fill(0); c.set(r.md, o); } o[r.ym] += mv(r); }
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const chs = [...m.keys()].sort((a, b) => a - b).map(ch => {
+    const kids = [...m.get(ch).entries()].sort((a, b) => a[0] - b[0]).map(([md, o]) => ({ md, name:D.md[md], m:o, t:sum(o) })).filter(k => k.m.some(y => Math.abs(y) > 1e-6));
+    const tot = IDX(12).map(j => kids.reduce((s, k) => s + k.m[j], 0));
+    return { ch, name:D.ch[ch], kids, m:tot, t:sum(tot) };
+  }).filter(c => c.kids.length);
+  return { chs, ms, v };
+}
+function renderGroup(){
+  const { chs, ms, v } = grpData(), at = AT[v];
+  const chart = document.getElementById('ivChart'), tbl = document.getElementById('ivTable');
+  const mdUsed = [...new Set(chs.flatMap(c => c.kids.map(k => k.md)))].sort((a, b) => a - b);
+  const PK = state.ivPick, on = md => !PK.size || PK.has(String(md));
+  document.getElementById('ivLegend').innerHTML = `<button class="lgchip" data-lk="all" aria-pressed="${!PK.size}">全部</button>` +
+    mdUsed.map(md => `<button class="lgchip" data-lk="${md}" aria-pressed="${PK.has(String(md))}" style="${on(md) ? '' : 'opacity:.38'}"><i class="vtag" style="background:${MDC[md % MDC.length]}"></i>${esc(D.md[md])}</button>`).join('') +
+    `<span class="na">點事業別可複選；小圖縱軸刻度相同</span>`;
+  chs.forEach(c => { c.kids = c.kids.filter(k => on(k.md)); c.m = IDX(12).map(j => c.kids.reduce((x, k) => x + k.m[j], 0)); c.t = c.m.reduce((x, y) => x + y, 0); });
+  for (let i = chs.length - 1; i >= 0; i--) if (!chs[i].kids.length) chs.splice(i, 1);
+  if (!chs.length || !ms.length){ chart.innerHTML = ''; tbl.innerHTML = '<div class="empty">沒有資料</div>'; return; }
+  // 小圖：每個管道一張，同一刻度
+  const W = W_(chart), cols = Math.min(4, chs.length), rowsN = Math.ceil(chs.length / cols);
+  const cw = W / cols, chH = 150, pl = 40, pr = 8, pt = 24, pb = 20;
+  const mx = Math.max(1, ...chs.flatMap(c => ms.map(m => c.kids.reduce((s, k) => s + Math.max(0, k.m[m]), 0)))) * 1.08;
+  let g = `<svg viewBox="0 0 ${W} ${rowsN * chH}" role="img" aria-label="各管道事業別月別組成">`;
+  chs.forEach((c, i) => {
+    const ox = (i % cols) * cw, oy = Math.floor(i / cols) * chH, iw = cw - pl - pr, ih = chH - pt - pb, sw = iw / ms.length, bw = Math.max(3, sw * 0.68);
+    const Y = val => oy + pt + ih * (1 - val / mx);
+    g += `<text x="${ox + pl}" y="${oy + 15}" font-size="12.5" font-weight="700" fill="var(--ink)">${esc(c.name)}</text>` +
+      `<text x="${ox + cw - pr}" y="${oy + 15}" text-anchor="end" font-size="11.5" font-weight="700" fill="var(--ink-2)">${fv(c.t)}</text>`;
+    const ia = ms.filter(m => m <= at);
+    if (ia.length){ const x0 = ox + pl + ms.indexOf(ia[0]) * sw, x1 = ox + pl + (ms.indexOf(ia[ia.length - 1]) + 1) * sw; g += `<rect x="${x0}" y="${oy + pt}" width="${x1 - x0}" height="${ih}" fill="#eef3f6"/>`; }
+    ticks(0, mx, 2).forEach(t => { g += `<line x1="${ox + pl}" x2="${ox + cw - pr}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${ox + pl - 4}" y="${Y(t) + 3}" text-anchor="end" font-size="9.5" fill="var(--muted)">${fax(t)}</text>`; });
+    ms.forEach((m, k) => {
+      const cx = ox + pl + (k + 0.5) * sw; let acc = 0;
+      c.kids.forEach(kd => { const val = Math.max(0, kd.m[m]); if (!val) return; const y0 = Y(acc + val), y1 = Y(acc);
+        g += `<rect class="gb" data-c="${i}" data-md="${kd.md}" data-m="${m}" x="${cx - bw / 2}" y="${y0}" width="${bw}" height="${Math.max(0.5, y1 - y0)}" fill="${MDC[kd.md % MDC.length]}"/>`; acc += val; });
+      if (ms.length <= 12 && (k % (ms.length > 6 ? 2 : 1) === 0 || k === ms.length - 1)) g += `<text x="${cx}" y="${oy + chH - 6}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${MON[m]}</text>`;
+    });
+  });
+  chart.innerHTML = g + '</svg>';
+  chart.onmousemove = e => { const el = e.target.closest('.gb'); if (!el){ hideTip(); return; }
+    const c = chs[+el.dataset.c], md = +el.dataset.md, m = +el.dataset.m, kd = c.kids.find(k => k.md === md), tm = c.m[m];
+    showTip(tipT(`${esc(c.name)}・${esc(D.md[md])}　${MON[m]}`, [[`${VER[v]}（${m <= at ? '實績' : v === 2 ? '預算' : '目標'}）`, fv(kd.m[m])], ['占該管道當月', tm ? nf(kd.m[m] / tm * 100, 1) + '%' : '—']]), e); };
+  chart.onmouseleave = hideTip;
+  // 分組表
+  const grand = chs.reduce((s, c) => s + c.t, 0);
+  const cellMax = Math.max(1, ...chs.flatMap(c => c.kids.flatMap(k => ms.map(m => k.m[m]))));
+  const tMax = Math.max(1, ...chs.flatMap(c => c.kids.map(k => k.t)));
+  const heat = val => { if (tiny(val)) return ''; const k = Math.max(0, Math.min(1, val / cellMax)); return `background:color-mix(in srgb, #2a7fa0 ${Math.round(6 + k * 58)}%, var(--surface));${k > 0.62 ? 'color:#fff;' : ''}`; };
+  const bands = []; ms.forEach(m => { const b = m <= at ? 'b-a' : 'b-b'; const l = bands[bands.length - 1]; if (l && l[0] === b) l[1]++; else bands.push([b, 1]); });
+  const allOpen = !state.ivCol.size, allShut = state.ivCol.size >= chs.length;
+  let h = `<table class="iv"><thead><tr class="band"><th class="rh" style="background:var(--surface)"><button class="mini" id="ivFold" type="button">${allShut ? '全部展開' : '全部收合'}</button></th>` +
+    bands.map(([b, n]) => `<th colspan="${n}" class="${b}">${b === 'b-a' ? '實績' : (v === 2 ? '預算' : '目標')}</th>`).join('') + `<th colspan="3" style="background:var(--surface)"></th></tr>` +
+    `<tr><th class="rh">管道／事業別</th>${ms.map(m => `<th>${MON[m]}</th>`).join('')}<th>全年合計</th><th>占管道</th><th>占總計</th></tr></thead><tbody>`;
+  chs.forEach(c => {
+    const shut = state.ivCol.has(c.ch);
+    h += `<tr class="grp" data-g="${c.ch}"><th class="rh"><span class="caret">${shut ? '▸' : '▾'}</span>${esc(c.name)}<span class="cnt">${c.kids.length}</span></th>` +
+      ms.map(m => tiny(c.m[m]) ? `<td class="z">·</td>` : `<td>${fv(c.m[m])}</td>`).join('') +
+      `<td class="tt"><span>${fv(c.t)}</span></td><td class="sh"></td><td class="sh">${grand ? nf(c.t / grand * 100, 1) + '%' : '—'}</td></tr>`;
+    if (shut) return;
+    c.kids.forEach(k => {
+      h += `<tr class="kid"><th class="rh"><i style="background:${MDC[k.md % MDC.length]}"></i>${esc(k.name)}</th>` +
+        ms.map(m => tiny(k.m[m]) ? `<td class="z">·</td>` : `<td style="${heat(k.m[m])}">${fv(k.m[m])}</td>`).join('') +
+        `<td class="tt"><span class="bar" style="width:calc(${Math.max(0, k.t / tMax * 100)}% - 12px);background:${MDC[k.md % MDC.length]}"></span><span>${fv(k.t)}</span></td>` +
+        `<td class="sh">${c.t ? nf(k.t / c.t * 100, 1) + '%' : '—'}</td><td class="sh">${grand ? nf(k.t / grand * 100, 1) + '%' : '—'}</td></tr>`;
+    });
+  });
+  const tot = IDX(12).map(j => chs.reduce((s, c) => s + c.m[j], 0));
+  h += `<tr class="tot"><th class="rh">合計</th>${ms.map(m => `<td>${fv(tot[m])}</td>`).join('')}<td class="tt"><span>${fv(grand)}</span></td><td class="sh"></td><td class="sh">100.0%</td></tr></tbody></table>`;
+  tbl.innerHTML = h;
+  tbl.onclick = e => {
+    if (e.target.closest('#ivFold')){ state.ivCol = allShut ? new Set() : new Set(chs.map(c => c.ch)); renderInfo(); return; }
+    const g_ = e.target.closest('tr.grp'); if (!g_) return; const ch = +g_.dataset.g; state.ivCol.has(ch) ? state.ivCol.delete(ch) : state.ivCol.add(ch); renderInfo();
+  };
+}
+
 /* ================= 資訊表（任一版本的完整數字，視覺化） ================= */
-state.iv = 'ch'; state.ivv = 2;
+state.iv = 'ch'; state.ivv = 2; state.ivPick = new Set();
 const IVC = ['#2a7fa0', '#dd7a3c', '#7a5fc0', '#c9a227', '#4a8f3c', '#c0587e', '#5b7fa8', '#8c6d4f', '#b0b8c0'];
 function ivData(){
   const v = state.ivv, by = state.iv, ms = selMonths();
@@ -1187,13 +1279,19 @@ function ivData(){
   const name = by === 'ch' ? i => D.ch[i] : by === 'ch0' ? i => D.ch0[i] : by === 'md' ? i => D.md[i] : i => PROD[i].n || PROD[i].c;
   const m = new Map();
   for (const r of FR){ if (r.v !== v) continue; const k = key(r); let o = m.get(k); if (!o){ o = new Array(12).fill(0); m.set(k, o); } o[r.ym] += mv(r); }
-  let rows = [...m.entries()].map(([k, o]) => ({ k, name:name(k), m:o, t:o.reduce((a, b) => a + b, 0) })).filter(x => !tiny(x.t) || x.m.some(y => !tiny(y)));
+  let rows = [...m.entries()].map(([k, o]) => ({ k, name:name(k), m:o, t:o.reduce((a, b) => a + b, 0) })).filter(x => x.m.some(y => Math.abs(y) > 1e-6));
   if (by === 'p') rows.sort((a, b) => b.t - a.t);
   else rows.sort((a, b) => a.k - b.k);
   return { rows, ms, v };
 }
 function renderInfo(){
-  const { rows, ms, v } = ivData(), by = state.iv;
+  const by = state.iv, v = state.ivv;
+  document.querySelectorAll('[data-iv]').forEach(b => b.setAttribute('aria-pressed', b.dataset.iv === by));
+  document.querySelectorAll('[data-ivv]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.ivv === v));
+  document.getElementById('ivTitle').textContent = `${VER[v]}資訊表`;
+  if (by === 'chmd'){ const at0 = AT[v]; document.getElementById('ivHint').innerHTML = `各管道底下的事業別，${VER[v]}的完整數字（${U()}）。` + (at0 >= 0 ? `${monRange(IDX(at0 + 1))}是實績，其餘是${v === 2 ? '預算' : '目標'}。` : '') + '點管道那一列可以收合。'; document.getElementById('ivTable').onclick = null; return renderGroup(); }
+  document.getElementById('ivTable').onclick = null;
+  let { rows, ms } = ivData();
   document.querySelectorAll('[data-iv]').forEach(b => b.setAttribute('aria-pressed', b.dataset.iv === by));
   document.querySelectorAll('[data-ivv]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.ivv === v));
   document.getElementById('ivTitle').textContent = `${VER[v]}資訊表`;
@@ -1207,8 +1305,16 @@ function renderInfo(){
   const top = ranked.slice(0, 8), rest = ranked.slice(8);
   const series = top.map((r, i) => ({ name:r.name, m:r.m, c:IVC[i] }));
   if (rest.length) series.push({ name:`其他 ${rest.length} 項`, m:IDX(12).map(j => rest.reduce((s, r) => s + r.m[j], 0)), c:IVC[8] });
+  series.forEach((s, i) => { s.key = i < top.length ? String(top[i].k) : 'o'; });
   const colorOf = new Map(top.map((r, i) => [r.k, IVC[i]]));
-  document.getElementById('ivLegend').innerHTML = series.map(s => `<span><i class="vtag" style="background:${s.c}"></i>${esc(cut(s.name, 16))}</span>`).join('');
+  const PK = state.ivPick, on = key => !PK.size || PK.has(key);
+  document.getElementById('ivLegend').innerHTML = `<button class="lgchip" data-lk="all" aria-pressed="${!PK.size}">全部</button>` +
+    series.map(s => `<button class="lgchip" data-lk="${s.key}" aria-pressed="${PK.has(s.key)}" style="${on(s.key) ? '' : 'opacity:.38'}"><i class="vtag" style="background:${s.c}"></i>${esc(cut(s.name, 16))}</button>`).join('') +
+    `<span class="na">點圖例可複選，只看選到的項目</span>`;
+  const restKeys = new Set(rest.map(r => String(r.k)));
+  const keep = r => on(String(r.k)) || (restKeys.has(String(r.k)) && on('o'));
+  for (let i = series.length - 1; i >= 0; i--) if (!on(series[i].key)) series.splice(i, 1);
+  rows = rows.filter(keep);
   const W = W_(chart), H = 260, pl = 58, pr = 12, pt = 26, pb = 28, sw = (W - pl - pr) / ms.length, bw = Math.min(46, sw * 0.62);
   const tots = ms.map(m => series.reduce((s, x) => s + Math.max(0, x.m[m]), 0)), mx = Math.max(1, ...tots) * 1.12;
   const Y = val => pt + (H - pt - pb) * (1 - val / mx);
@@ -1248,10 +1354,26 @@ function renderInfo(){
   h += line(tot, '', 'tot') + '</tbody></table>';
   tbl.innerHTML = h;
 }
-document.getElementById('ivRow').addEventListener('click', e => { const b = e.target.closest('[data-iv]'); if (b){ state.iv = b.dataset.iv; renderInfo(); } });
+document.getElementById('ivRow').addEventListener('click', e => { const b = e.target.closest('[data-iv]'); if (b){ if (state.iv !== b.dataset.iv) state.ivPick = new Set(); state.iv = b.dataset.iv; renderInfo(); } });
+document.getElementById('ivLegend').addEventListener('click', e => {
+  const b = e.target.closest('[data-lk]'); if (!b) return; const k = b.dataset.lk, P = state.ivPick;
+  if (k === 'all') state.ivPick = new Set(); else { P.has(k) ? P.delete(k) : P.add(k); }
+  renderInfo();
+});
 document.getElementById('ivVer').addEventListener('click', e => { const b = e.target.closest('[data-ivv]'); if (b){ state.ivv = +b.dataset.ivv; renderInfo(); } });
 document.getElementById('ivCsv').addEventListener('click', () => {
-  const { rows, ms, v } = ivData(), by = state.iv;
+  if (state.iv === 'chmd'){
+    const { chs, ms, v } = grpData(), q = s_ => '"' + String(s_).replace(/"/g, '""') + '"';
+    const lines = [['管道', '事業別', ...ms.map(m => D.ym[m]), '全年合計'].map(q).join(',')];
+    const PK = state.ivPick; chs.forEach(c => c.kids.filter(k => !PK.size || PK.has(String(k.md))).forEach(k => lines.push([q(c.name), q(k.name), ...ms.map(m => Math.round(k.m[m])), Math.round(k.t)].join(','))));
+    const fd_ = filterDesc(); lines.push(''); lines.push(q(`${VER[v]}・${isA() ? '未稅金額（元）' : '數量（個）'}・條件：${fd_.length ? fd_.join('；') : '全部'}`));
+    const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type:'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `FY26_${VER[v]}_管道x事業別_${isA() ? '金額' : '數量'}.csv`;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); return;
+  }
+  let { rows, ms, v } = ivData(), by = state.iv;
+  if (state.ivPick.size){ const top8 = new Set([...rows].sort((a, b) => b.t - a.t).slice(0, 8).map(r => String(r.k))), P = state.ivPick;
+    rows = rows.filter(r => P.has(String(r.k)) || (!top8.has(String(r.k)) && P.has('o'))); }
   const head = [by === 'p' ? '製編' : '', by === 'ch' ? '管道' : by === 'ch0' ? '細分管道' : by === 'md' ? '事業別' : '商品', ...ms.map(m => D.ym[m]), '全年合計'].filter((x, i) => by === 'p' || i > 0);
   const q = s => '"' + String(s).replace(/"/g, '""') + '"';
   const num = x => isA() ? Math.round(x) : Math.round(x);
